@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Spotify Token Helper — Implicit Grant</title>
+  <style>
+    :root{--bg:#0b0f19;--panel:#11182c;--border:#26324d;--fg:#e8f0ff;--accent:#7b2ff7}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,Inter,Roboto,Arial}
+    .card{width:min(720px,92vw);background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:18px 16px 16px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+    h1{margin:0 0 6px;font-size:20px}
+    p{margin:.25rem 0 .75rem 0;opacity:.9}
+    .row{display:grid;grid-template-columns:1fr;gap:10px}
+    label{font-size:13px;opacity:.85}
+    input,button{height:44px;border-radius:10px;border:1px solid var(--border);background:#0e1530;color:var(--fg);padding:0 12px}
+    input{width:100%}
+    button{cursor:pointer}
+    .btn{background:#0f1731}
+    .btn.primary{background:linear-gradient(90deg,#00f5d4,#7b2ff7);border:0;color:#071225;font-weight:600}
+    .btn.ghost{background:transparent}
+    code, .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .muted{opacity:.75}
+    .ok{color:#00f5d4}
+    .err{color:#ff6b6b}
+    .token-box{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;margin-top:8px}
+    textarea{width:100%;min-height:110px;border-radius:10px;border:1px solid var(--border);background:#0e1530;color:var(--fg);padding:10px}
+    small{opacity:.75}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Spotify Token Helper</h1>
+    <p>Gets a short‑lived <span class="mono">access_token</span> using the <b>Implicit Grant</b> flow with the right scopes for your game.</p>
+
+    <div class="row">
+      <label>Client ID</label>
+      <input id="clientId" placeholder="Your Spotify Client ID" value="c517e3ec25c84346830f76bcffb7958f" />
+      <label>Redirect URI <small>(must exactly match one of the URIs in your Spotify app settings)</small></label>
+      <input id="redirectUri" placeholder="https://yourdomain.com/spotify-auth.html" />
+    </div>
+
+    <div class="grid" style="margin-top:10px">
+      <button id="login" class="btn primary">Log in with Spotify</button>
+      <button id="copyAuthUrl" class="btn">Copy Auth URL</button>
+    </div>
+
+    <div id="status" class="muted" style="margin-top:8px">Ready. Choose your Client ID and Redirect URI, then click <b>Log in with Spotify</b>.</div>
+
+    <div id="result" style="display:none;margin-top:12px">
+      <h2 style="font-size:16px;margin:0 0 6px">Token</h2>
+      <div class="token-box">
+        <textarea id="tokenOut" readonly></textarea>
+        <button id="copy" class="btn">Copy</button>
+      </div>
+      <div class="grid" style="margin-top:8px">
+        <div>Type: <span id="tokType" class="mono">—</span></div>
+        <div>Expires in: <span id="tokExp" class="mono">—</span>s</div>
+      </div>
+      <p class="muted" style="margin-top:8px">We also try to send the token to the game via <span class="mono">postMessage</span> and then close this tab.</p>
+      <div class="grid" style="margin-top:10px">
+        <button id="sendToOpener" class="btn">Send to Game (postMessage)</button>
+        <button id="closeWin" class="btn ghost">Close</button>
+      </div>
+    </div>
+
+    <details style="margin-top:14px"><summary>Scopes</summary>
+      <p><span class="mono">streaming user-read-playback-state user-modify-playback-state</span></p>
+    </details>
+  </div>
+
+<script>
+(function(){
+  const SCOPES = ['streaming','user-read-playback-state','user-modify-playback-state'];
+  const statusEl = document.getElementById('status');
+  const cidEl = document.getElementById('clientId');
+  const redEl = document.getElementById('redirectUri');
+  const loginBtn = document.getElementById('login');
+  const copyAuthBtn = document.getElementById('copyAuthUrl');
+  const resBox = document.getElementById('result');
+  const out = document.getElementById('tokenOut');
+  const copyBtn = document.getElementById('copy');
+  const typeEl = document.getElementById('tokType');
+  const expEl = document.getElementById('tokExp');
+  const sendBtn = document.getElementById('sendToOpener');
+  const closeBtn = document.getElementById('closeWin');
+
+  function buildAuthUrl(){
+    const cid = (cidEl.value||'').trim();
+    const red = (redEl.value||'').trim();
+    if(!cid) throw new Error('Missing Client ID');
+    if(!red) throw new Error('Missing Redirect URI');
+    const params = new URLSearchParams({
+      client_id: cid,
+      response_type: 'token',
+      redirect_uri: red,
+      scope: SCOPES.join(' '),
+      show_dialog: 'true'
+    });
+    return `https://accounts.spotify.com/authorize?${params.toString()}`;
+  }
+
+  function parseHash(){
+    if(!location.hash.startsWith('#')) return null;
+    const p = new URLSearchParams(location.hash.slice(1));
+    const token = p.get('access_token');
+    if(!token) return null;
+    return { token, token_type: p.get('token_type')||'', expires_in: p.get('expires_in')||'' };
+  }
+
+  function showToken(info){
+    out.value = info.token;
+    typeEl.textContent = info.token_type || 'Bearer';
+    expEl.textContent = info.expires_in || '3600';
+    resBox.style.display = 'block';
+    statusEl.innerHTML = '<span class="ok">Token received.</span> You can paste it into the game.';
+    try{
+      navigator.clipboard.writeText(info.token).then(()=>{
+        statusEl.innerHTML += ' Copied to clipboard.';
+      }).catch(()=>{});
+    }catch(_){}
+    // Try to postMessage to the opener (the game). It can listen for {type:'SPOTIFY_TOKEN', token}
+    try{ if(window.opener){ window.opener.postMessage({ type:'SPOTIFY_TOKEN', token: info.token }, '*'); } }catch(e){}
+    // Optionally auto-close after a couple seconds
+    setTimeout(()=>{ try{ window.close(); }catch(_){} }, 2500);
+  }
+
+  loginBtn.onclick = () => {
+    try{
+      const url = buildAuthUrl();
+      // open in same tab (recommended), or new window if popup allowed
+      location.href = url;
+    }catch(e){ statusEl.innerHTML = '<span class="err">'+e.message+'</span>'; }
+  };
+  copyAuthBtn.onclick = async () => {
+    try{
+      const url = buildAuthUrl();
+      await navigator.clipboard.writeText(url);
+      statusEl.textContent = 'Auth URL copied to clipboard.';
+    }catch(e){ statusEl.innerHTML = '<span class="err">'+e.message+'</span>'; }
+  };
+  copyBtn.onclick = () => { try{ navigator.clipboard.writeText(out.value); statusEl.textContent='Token copied.'; }catch(e){} };
+  sendBtn.onclick = () => { try{ if(window.opener){ window.opener.postMessage({ type:'SPOTIFY_TOKEN', token: out.value }, '*'); statusEl.textContent='Sent to opener.'; } }catch(e){} };
+  closeBtn.onclick = () => { try{ window.close(); }catch(_){} };
+
+  // If we returned from Spotify with a token in the URL hash, show it.
+  const info = parseHash();
+  if(info){ showToken(info); }
+})();
+</script>
+</body>
+</html>
